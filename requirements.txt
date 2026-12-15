@@ -1,0 +1,17 @@
+torch==2.1.1
+torchvision==0.16.1
+xformers==0.0.23
+numpy
+scipy==1.9.3
+astropy
+opencv-python
+matplotlib
+timm
+pillow
+scikit-image
+lpips
+loguru
+omegaconf
+tqdm
+einops
+loralib
