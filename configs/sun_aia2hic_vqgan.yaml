@@ -1,0 +1,97 @@
+# VQGAN 微调与 scale_factor 标定配置 / VQGAN fine-tuning & scale_factor calibration config
+#   python finetune_vqgan_full.py --config configs/sun_aia2hic_vqgan.yaml
+#   python calibrate_scale_factor_vqgan.py --cfg_path configs/sun_aia2hic_vqgan.yaml
+# data 块须与 sun_aia2hic_phys.yaml 保持一致 / the data block must match sun_aia2hic_phys.yaml
+
+autoencoder:
+  target: ldm.models.autoencoder.VQModelTorchNoCodebook  # 无 codebook 的连续 VQGAN / continuous VQGAN without codebook
+  ckpt_path: vqgan_phys_out/vqgan_full_best.pth  # 微调后的 VQGAN 权重 / fine-tuned VQGAN weights
+  use_fp16: false
+  tune_decoder: false
+  params:
+    lora_tune_decoder: false
+    embed_dim: 3
+    n_embed: 8192
+    ddconfig:
+      double_z: false
+      z_channels: 3
+      resolution: 256
+      in_channels: 3
+      out_ch: 3
+      ch: 128
+      ch_mult:
+      - 1
+      - 2
+      - 4
+      num_res_blocks: 2
+      attn_resolutions: []
+      dropout: 0.0
+      padding_mode: zeros
+
+vqgan_finetune:
+  init_ckpt: weights/autoencoder_vq_f4.pth  # 示例路径：微调起点权重 / example path: starting weights for fine-tuning
+  batch_size: 8
+  lr: 3.0e-5  # decoder 学习率，encoder = lr × encoder_lr_ratio / decoder LR; encoder LR = lr × encoder_lr_ratio
+  encoder_lr_ratio: 0.1
+  max_epochs: 200
+  patience: 12
+  lr_mix_prob: 0.3  # 训练时输入换成 LR 双三次×4 的概率 / probability of feeding bicubic-x4 LR instead of HR
+  grad_weight: 0.05  # 梯度 L1 权重，0 为关闭 / gradient-L1 weight, 0 disables
+  num_workers: 4
+  use_quantizer: false  # false = 连续权重 / false = continuous weights
+
+data:
+  train:
+    type: fits_paired_sr_phys
+    params:
+      hr_dir: data/train/hic_192  # 示例路径：Hi-C 192x192 FITS / example path: Hi-C 192x192 FITS
+      lr_dir: data/train/aia_48  # 示例路径：AIA 48x48 FITS，与 HR 同名 / example path: AIA 48x48 FITS, same file names as HR
+      sf: 4
+      hr_size: 192
+      lr_size: 48
+      lo: TODO  # 归一化下界（AIA 标度 DN/s，由数据标定）/ lower bound of normalization (AIA-scale DN/s, from calibration)
+      hi: TODO  # 归一化上界（AIA 标度 DN/s，由数据标定）/ upper bound of normalization (AIA-scale DN/s, from calibration)
+      asinh_beta: 0.3  # asinh 压缩参数 β / asinh compression parameter
+      mean: 0.5
+      std: 0.5
+      lr_exptime: TODO  # AIA：输入为 DN/s 填 1，为 DN 填曝光时间(s) / AIA: 1 if input is DN/s, exposure time (s) if DN
+      hr_exptime: TODO  # Hi-C：输入为 DN/s 填 1，为 DN 填曝光时间(s) / Hi-C: 1 if input is DN/s, exposure time (s) if DN
+      exptime_csv: null  # 逐文件曝光 CSV（列 name,lr_exptime,hr_exptime），优先于常数 / per-file exposure CSV, overrides constants
+      use_header_exptime: false  # 无常数和 CSV 时读取 FITS 头 EXPTIME / fall back to FITS header EXPTIME
+      lr_k: 1.0  # AIA 为基准，固定 k=1 / AIA is the reference: k=1
+      hr_k: TODO  # Hi-C→AIA 标度的缩放系数 k（由数据标定）/ scale k mapping Hi-C to AIA scale
+      use_aug: false  # 数据增强开关 / data augmentation switch
+      im_exts:
+      - fits
+      - fit
+      - fts
+      length: null
+      need_path: false
+      recursive: false
+  val:
+    type: fits_paired_sr_phys_val
+    params:
+      hr_dir: data/val/hic_192
+      lr_dir: data/val/aia_48
+      sf: ${data.train.params.sf}
+      hr_size: 192
+      lr_size: 48
+      lo: ${data.train.params.lo}
+      hi: ${data.train.params.hi}
+      asinh_beta: ${data.train.params.asinh_beta}
+      mean: ${data.train.params.mean}
+      std: ${data.train.params.std}
+      lr_exptime: ${data.train.params.lr_exptime}
+      hr_exptime: ${data.train.params.hr_exptime}
+      exptime_csv: ${data.train.params.exptime_csv}
+      use_header_exptime: ${data.train.params.use_header_exptime}
+      lr_k: ${data.train.params.lr_k}
+      hr_k: ${data.train.params.hr_k}
+      use_aug: false
+      im_exts:
+      - fits
+      - fit
+      - fts
+      length: null
+      need_path: false
+      recursive: false

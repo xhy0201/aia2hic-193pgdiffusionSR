@@ -1,0 +1,216 @@
+# 扩散模型训练配置 / Diffusion training config (AIA 48x48 -> Hi-C 192x192, x4)
+#   python main.py --cfg_path configs/sun_aia2hic_phys.yaml --save_dir experiments/sun_aia2hic_phys
+# 前置步骤 / Prerequisites: 1) finetune_vqgan_full.py  2) calibrate_scale_factor_vqgan.py
+# data 块须与 sun_aia2hic_vqgan.yaml 保持一致 / the data block must match sun_aia2hic_vqgan.yaml
+
+trainer:
+  target: trainer.TrainerDifIRLPIPS
+
+autoencoder:
+  target: ldm.models.autoencoder.VQModelTorchNoCodebook  # 无 codebook 的连续 VQGAN / continuous VQGAN without codebook
+  ckpt_path: vqgan_phys_out/vqgan_full_best.pth  # 微调后的 VQGAN 权重 / fine-tuned VQGAN weights
+  use_fp16: false
+  tune_decoder: false
+  params:
+    lora_tune_decoder: false
+    embed_dim: 3
+    n_embed: 8192
+    ddconfig:
+      double_z: false
+      z_channels: 3
+      resolution: 256
+      in_channels: 3
+      out_ch: 3
+      ch: 128
+      ch_mult:
+      - 1
+      - 2
+      - 4
+      num_res_blocks: 2
+      attn_resolutions: []
+      dropout: 0.0
+      padding_mode: zeros
+
+model:
+  target: models.unet.UNetModelSwin
+  ckpt_path: null  # 窗口大小改变后旧权重不可用，需从头训练 / old weights incompatible after window-size change; train from scratch
+  params:
+    image_size: 48  # HR 尺寸 / 4 = 192 / 4 (latent size)
+    in_channels: 3
+    model_channels: 192
+    out_channels: ${autoencoder.params.embed_dim}
+    attention_resolutions:
+    - 48
+    - 24
+    - 12
+    - 6
+    dropout: 0
+    channel_mult:
+    - 1
+    - 2
+    - 2
+    - 4
+    num_res_blocks:
+    - 2
+    - 2
+    - 2
+    - 2
+    conv_resample: true
+    dims: 2
+    use_fp16: false
+    num_head_channels: 32
+    use_scale_shift_norm: true
+    resblock_updown: false
+    swin_depth: 3
+    swin_embed_dim: 192
+    window_size: 6  # 须整除 48/24/12/6 / must divide 48/24/12/6
+    mlp_ratio: 4
+    cond_lq: true
+    lq_size: 48  # 与 image_size 相同，LR 条件不再下采样 / equals image_size; no extra downsampling of LR condition
+
+diffusion:
+  target: models.script_util.create_gaussian_diffusion
+  params:
+    sf: 4
+    schedule_name: exponential
+    schedule_kwargs:
+      power: 0.5
+    etas_end: 0.99
+    steps: 20
+    min_noise_level: 0.1
+    kappa: 2.0
+    weighted_mse: false
+    predict_type: xstart
+    timestep_respacing: null
+    scale_factor: TODO  # 填 calibrate_scale_factor_vqgan.py 输出的推荐值 / fill with the value from calibrate_scale_factor_vqgan.py
+    normalize_input: true
+    latent_flag: true
+
+data:
+  train:
+    type: fits_paired_sr_phys
+    params:
+      hr_dir: data/train/hic_192  # 示例路径：Hi-C 192x192 FITS / example path: Hi-C 192x192 FITS
+      lr_dir: data/train/aia_48  # 示例路径：AIA 48x48 FITS，与 HR 同名 / example path: AIA 48x48 FITS, same file names as HR
+      sf: 4
+      hr_size: 192
+      lr_size: 48
+      lo: TODO  # 归一化下界（AIA 标度 DN/s，由数据标定）/ lower bound of normalization (AIA-scale DN/s, from calibration)
+      hi: TODO  # 归一化上界（AIA 标度 DN/s，由数据标定）/ upper bound of normalization (AIA-scale DN/s, from calibration)
+      asinh_beta: 0.3  # asinh 压缩参数 β / asinh compression parameter
+      mean: 0.5
+      std: 0.5
+      lr_exptime: TODO  # AIA：输入为 DN/s 填 1，为 DN 填曝光时间(s) / AIA: 1 if input is DN/s, exposure time (s) if DN
+      hr_exptime: TODO  # Hi-C：输入为 DN/s 填 1，为 DN 填曝光时间(s) / Hi-C: 1 if input is DN/s, exposure time (s) if DN
+      exptime_csv: null  # 逐文件曝光 CSV（列 name,lr_exptime,hr_exptime），优先于常数 / per-file exposure CSV, overrides constants
+      use_header_exptime: false  # 无常数和 CSV 时读取 FITS 头 EXPTIME / fall back to FITS header EXPTIME
+      lr_k: 1.0  # AIA 为基准，固定 k=1 / AIA is the reference: k=1
+      hr_k: TODO  # Hi-C→AIA 标度的缩放系数 k（由数据标定）/ scale k mapping Hi-C to AIA scale
+      use_aug: false  # 数据增强开关 / data augmentation switch
+      im_exts:
+      - fits
+      - fit
+      - fts
+      length: null
+      need_path: false
+      recursive: false
+  val:
+    type: fits_paired_sr_phys_val
+    params:
+      hr_dir: data/val/hic_192
+      lr_dir: data/val/aia_48
+      sf: ${data.train.params.sf}
+      hr_size: 192
+      lr_size: 48
+      lo: ${data.train.params.lo}
+      hi: ${data.train.params.hi}
+      asinh_beta: ${data.train.params.asinh_beta}
+      mean: ${data.train.params.mean}
+      std: ${data.train.params.std}
+      lr_exptime: ${data.train.params.lr_exptime}
+      hr_exptime: ${data.train.params.hr_exptime}
+      exptime_csv: ${data.train.params.exptime_csv}
+      use_header_exptime: ${data.train.params.use_header_exptime}
+      lr_k: ${data.train.params.lr_k}
+      hr_k: ${data.train.params.hr_k}
+      use_aug: false
+      im_exts:
+      - fits
+      - fit
+      - fts
+      length: null
+      need_path: false
+      recursive: false
+
+train:
+  lr: 5.0e-5
+  lr_min: 1.0e-6
+  lr_schedule: cosin
+  warmup_iterations: 3000
+  batch:
+  - 32
+  - 4
+  microbatch: 16  # 总 batch = microbatch × GPU 数 × 梯度累积 / effective batch = microbatch × #GPUs × accumulation
+  num_workers: 4
+  prefetch_factor: 2
+  weight_decay: 0
+  ema_rate: 0.9999
+  iterations: 60000
+  save_freq: 5000
+  log_freq:
+  - 200
+  - 1000
+  - 1
+  lpips_weight: 0.0  # LPIPS 不参与训练，仅作验证指标 / LPIPS is validation-only
+
+  charbonnier_weight: 1.0  # 总损失 = Charbonnier + 梯度损失 + 频谱损失 / total = Charbonnier + gradient + spectrum loss
+  charbonnier_eps: 1.0e-3
+
+  gradient_loss_sigmas: [0.0, 1.0, 2.0]
+  gradient_loss_scale_weights: [0.5, 0.3, 0.2]
+  gradient_loss_eps: 1.0e-3
+  gradient_loss_dynamic_weight:  # 梯度损失权重随迭代递增 / gradient-loss weight ramps up with iterations
+    init:       0.00
+    max:        0.55
+    start_iter: 25000
+    step_iters: 1000
+    step_size:  0.05
+
+  spectrum_loss_bins: 32
+  spectrum_loss_band: [8, 20]  # 约束的频率箱范围，下界对应 AIA Nyquist / constrained frequency bins; lower bound = AIA Nyquist
+  spectrum_loss_eps_log: 1.0e-8
+  spectrum_loss_dynamic_weight:  # 频谱损失权重随迭代递增 / spectrum-loss weight ramps up with iterations
+    init:       0.0
+    max:        0.2
+    start_iter: 45000
+    step_iters: 1000
+    step_size:  0.05
+
+  local_logging: true
+  tf_logging: false
+  use_ema_val: true
+  val_freq: 5000
+  val_y_channel: false
+  val_resolution: 48  # =48，使 LR(48) 与 HR(192) 验证时都不填充/裁剪 / =48: no padding/cropping for LR(48) and HR(192)
+  val_padding_mode: reflect
+  use_amp: true
+  seed: 123456
+  global_seeding: false
+  compile:
+    flag: false
+    mode: reduce-overhead
+
+inference:
+  patch_size: 48  # 须为 lq_size 的整数倍 / must be a multiple of lq_size
+  stride: 8  # 滑窗步长，越小越慢越平滑 / sliding-window stride; smaller = slower but smoother
+  window_floor: 0.01  # 融合窗权重下限 / lower bound of blending-window weights
+  batch_size: 128
+  steps: null  # null 则使用 diffusion.params.steps / null uses diffusion.params.steps
+  seed: 12345
+  noise_repeat: false
+  use_amp: false  # false: fp32，保证亮核定量精度 / false: fp32 for quantitative accuracy of bright cores
+  out_unit: hic_dn_per_s  # 输出单位 / output unit
+
+save_dir: experiments/sun_aia2hic_phys  # 会被命令行 --save_dir 覆盖 / overridden by CLI --save_dir
+resume: ''
+cfg_path: configs/sun_aia2hic_phys.yaml
