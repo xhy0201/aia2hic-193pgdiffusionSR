@@ -18,7 +18,7 @@ ResShift 的 _scale_input 假设隐变量方差≈1。VQGAN 在新归一化数�
 -----------
 旧版：逐图百分位 + np.clip + β=0.55，依赖 test_vqgan_baseline_sun.py。
 新版：
-  1. 归一化与 datapipe 新数据集完全一致（k·raw/t_exp+b → 全局 lo/hi，不 clip → asinh(β) → (y-mean)/std），
+  1. 归一化与 datapipe 新数据集完全一致（k·raw/t_exp → 全局 lo/hi，不 clip → asinh(β) → (y-mean)/std），
      全部参数直接读取 yaml 的 data.<section>.params（可选 stats_json 兜底），不再有单图百分位。
   2. 同时编码 HR（gt 路径）和 LR 双三次×4（lq 路径，与 encode_first_stage(up_sample=True) 一致）。
      推荐值默认取 HR 的 1/std（--basis hr），LR 路径的统计作为一致性体检一并报告。
@@ -168,9 +168,9 @@ class PhysNorm:
         self.denom = float(np.arcsinh(1.0 / self.beta))
         self.net_mean, self.net_std = float(net_mean), float(net_std)
 
-    def forward(self, x_raw, t_exp, k=1.0, b=0.0):
+    def forward(self, x_raw, t_exp, k=1.0):
         """raw DN → 网络输入 y_net（float64；无任何截断）"""
-        x_rate = k * (np.asarray(x_raw, np.float64) / float(t_exp)) + b
+        x_rate = k * (np.asarray(x_raw, np.float64) / float(t_exp))
         x_s = (x_rate - self.lo) / (self.hi - self.lo)
         y = np.arcsinh(x_s / self.beta) / self.denom
         return (y - self.net_mean) / self.net_std
@@ -213,8 +213,8 @@ def resolve_data_settings(args, cfg):
         beta=float(_first(args.beta, p.get("asinh_beta"), p.get("beta"), st.get("beta"), default=DEFAULT_BETA)),
         net_mean=float(_first(p.get("mean"), st.get("net_mean"), default=0.5)),
         net_std=float(_first(p.get("std"), st.get("net_std"), default=0.5)),
-        lr_k=float(g("lr_k", default=1.0)), lr_b=float(g("lr_b", default=0.0)),
-        hr_k=float(g("hr_k", default=1.0)), hr_b=float(g("hr_b", default=0.0)),
+        lr_k=float(g("lr_k", default=1.0)),
+        hr_k=float(g("hr_k", default=1.0)),
         lr_exptime=g("lr_exptime"), hr_exptime=g("hr_exptime"),
         exptime_csv=g("exptime_csv"),
         use_header_exptime=bool(g("use_header_exptime", default=False)),
@@ -345,7 +345,7 @@ def write_report(res, basis, configured_sf, configured_src, has_codebook, cfg_pa
     L.append(f"数据: hr_dir={data_info['hr_dir']}  lr_dir={data_info['lr_dir']}  图像数={data_info['n_images']}")
     L.append(f"归一化: lo={data_info['lo']:.6g}  hi={data_info['hi']:.6g}  beta={data_info['beta']}  "
              f"net_mean/std={data_info['net_mean']}/{data_info['net_std']}")
-    L.append(f"       lr_k={data_info['lr_k']}  lr_b={data_info['lr_b']}  hr_k={data_info['hr_k']}  hr_b={data_info['hr_b']}")
+    L.append(f"       lr_k={data_info['lr_k']}  hr_k={data_info['hr_k']}")
     L.append(f"网络输入(HR) 范围 [{data_info['hr_min']:.3f}, {data_info['hr_max']:.3f}]，>1 占比 {data_info['hr_gt1'] * 100:.4f}%")
     L.append(f"网络输入(LR) 范围 [{data_info['lr_min']:.3f}, {data_info['lr_max']:.3f}]，>1 占比 {data_info['lr_gt1'] * 100:.4f}%")
     L.append("")
@@ -369,7 +369,7 @@ def write_report(res, basis, configured_sf, configured_src, has_codebook, cfg_pa
             L.append("  → 两条路径方差接近，条件端与目标端共用同一个 scale_factor 合理。")
         else:
             L.append("  ⚠ 两条路径方差相差超过 ±25%：LR 双三次上采样图的 latent 与 HR 的 latent 尺度不一致。")
-            L.append("    检查 lr_k/lr_b 标定、LR/HR 曝光时间，以及 VQGAN 微调时是否混入了 LR↑ 样本。")
+            L.append("    检查 lr_k 标定、LR/HR 曝光时间，以及 VQGAN 微调时是否混入了 LR↑ 样本。")
     if abs(res["hr"]["latent_mean"]) > 0.5 * res["hr"]["latent_std"] if res.get("hr") else False:
         L.append("  ⚠ HR latent 均值偏离 0 较多（|mean| > 0.5·std）；scale_factor 只缩放不平移，")
         L.append("    若均值很大，ResShift 的噪声调度与信号会有系统性偏差，建议检查 VQGAN 微调是否正常。")
@@ -469,8 +469,8 @@ def main():
         if hr_raw.shape[0] != lr_raw.shape[0] * sf or hr_raw.shape[1] != lr_raw.shape[1] * sf:
             raise ValueError(f"{name}: HR {hr_raw.shape} 不是 LR {lr_raw.shape} 的 {sf} 倍")
 
-        y_hr = norm.forward(hr_raw, exp.get(name, "hr", hr_hdr), s["hr_k"], s["hr_b"])
-        y_lr = norm.forward(lr_raw, exp.get(name, "lr", lr_hdr), s["lr_k"], s["lr_b"])
+        y_hr = norm.forward(hr_raw, exp.get(name, "hr", hr_hdr), s["hr_k"])
+        y_lr = norm.forward(lr_raw, exp.get(name, "lr", lr_hdr), s["lr_k"])
         y_hr[~np.isfinite(y_hr)] = fill
         y_lr[~np.isfinite(y_lr)] = fill
 
@@ -531,7 +531,7 @@ def main():
     data_info = dict(
         hr_dir=s["hr_dir"], lr_dir=s["lr_dir"], n_images=len(hr_files),
         lo=s["lo"], hi=s["hi"], beta=s["beta"], net_mean=s["net_mean"], net_std=s["net_std"],
-        lr_k=s["lr_k"], lr_b=s["lr_b"], hr_k=s["hr_k"], hr_b=s["hr_b"],
+        lr_k=s["lr_k"], hr_k=s["hr_k"],
         hr_min=float(mm["hr_min"]), hr_max=float(mm["hr_max"]),
         lr_min=float(mm["lr_min"]), lr_max=float(mm["lr_max"]),
         hr_gt1=gt1["hr"] / max(npx["hr"], 1), lr_gt1=gt1["lr"] / max(npx["lr"], 1),

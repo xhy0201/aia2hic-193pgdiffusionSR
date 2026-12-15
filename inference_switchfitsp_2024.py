@@ -4,14 +4,14 @@
 ResShift 推理脚本（2024 数据专用版，含 AIA 灵敏度衰减修正）—— AIA 0.6" → Hi-C 0.15"（×4），物理归一化、全程不截断。
 
 所有参数来自训练 yaml（configs/sun_aia2hic_phys.yaml）：
-  - 归一化：data.train.params（lo/hi/asinh_beta/mean/std/lr_k/lr_b/hr_k/hr_b/曝光），与训练完全同一份
+  - 归一化：data.train.params（lo/hi/asinh_beta/mean/std/lr_k/hr_k/曝光），与训练完全同一份
   - 推理：yaml 顶层 inference 块（patch_size/stride/window_floor/batch_size/steps/seed/noise_repeat/use_amp/out_unit）
 命令行只有：-i 输入、-o 输出目录、--ckpt_path 扩散权重、--cfg_path yaml、--vqgan_ckpt（可选覆盖）。
 
 归一化链路（与 FITSPairedDataSRPhys 一致，float64，无任何 clip）
-  正向：raw → k·(raw/t_exp)+b → (x-lo)/(hi-lo) → asinh(x_s/β)/asinh(1/β) → (y-mean)/std
+  正向：raw → k·(raw/t_exp) → (x-lo)/(hi-lo) → asinh(x_s/β)/asinh(1/β) → (y-mean)/std
   逆向：y_net → y·std+mean → sinh(y·asinh(1/β))·β → ·(hi-lo)+lo  = 共享标度（AIA 标度）DN/s
-        out_unit=hic_dn_per_s：再 (x-hr_b)/hr_k → Hi-C 原生 DN/s
+        out_unit=hic_dn_per_s：再 x/hr_k → Hi-C 原生 DN/s
         out_unit=dn：再 ·hr_exptime → Hi-C 原始 DN
 
 衰减修正（相对训练期 2012-07-11 的灵敏度）
@@ -62,8 +62,8 @@ class PhysNorm:
         self.beta = float(p.get('asinh_beta', 0.12))
         self.mean = float(p.get('mean', 0.5))
         self.std = float(p.get('std', 0.5))
-        self.lr_k, self.lr_b = float(p.get('lr_k', 1.0)), float(p.get('lr_b', 0.0))
-        self.hr_k, self.hr_b = float(p.get('hr_k', 1.0)), float(p.get('hr_b', 0.0))
+        self.lr_k = float(p.get('lr_k', 1.0))
+        self.hr_k = float(p.get('hr_k', 1.0))
         if self.lr_k == 0 or self.hr_k == 0:
             raise ValueError("k 不能为 0")
         self.denom = float(np.arcsinh(1.0 / self.beta))
@@ -102,7 +102,7 @@ class PhysNorm:
 
     def forward(self, raw, t_exp, deg_scale=1.0):
         """AIA raw DN → 网络输入（float64，无截断）；deg_scale = F_TRAIN/D(t)，先于 k/lo/hi 作用在 DN/s 上"""
-        x_rate = self.lr_k * (np.asarray(raw, np.float64) / t_exp * float(deg_scale)) + self.lr_b
+        x_rate = self.lr_k * (np.asarray(raw, np.float64) / t_exp * float(deg_scale))
         x_s = (x_rate - self.lo) / (self.hi - self.lo)
         y = np.arcsinh(x_s / self.beta) / self.denom
         y = (y - self.mean) / self.std
@@ -117,7 +117,7 @@ class PhysNorm:
 
     def rate_to_dn(self, rate, hr_exptime):
         """DN/s → Hi-C 原始 DN"""
-        return (rate - self.hr_b) / self.hr_k * hr_exptime
+        return rate / self.hr_k * hr_exptime
 
 
 # ═════════════════════════════════════════════════════════════════════════════
@@ -420,7 +420,6 @@ def save_fits(out_path, sr, orig_header, norm: PhysNorm, sf, patch_size, stride,
     hdr['SR_LO'] = (norm.lo, 'global lo (DN/s), no clipping')
     hdr['SR_HI'] = (norm.hi, 'global hi (DN/s), no clipping')
     hdr['SR_LRK'] = (norm.lr_k, 'LR radiometric scale k')
-    hdr['SR_LRB'] = (norm.lr_b, 'LR radiometric offset b')
     hdr['SR_LRT'] = (lr_t, 'LR exposure time used (s)')
     if hr_t is not None:
         hdr['SR_HRT'] = (hr_t, 'HR exposure time used (s)')
@@ -541,7 +540,7 @@ def main():
     print(f"\n{'─'*60}")
     print(f"  超分倍数   : ×{sf}")
     print(f"  归一化     : lo={norm.lo:.6g} hi={norm.hi:.6g} β={norm.beta}  无截断")
-    print(f"  LR 标度    : k={norm.lr_k} b={norm.lr_b}    HR 标度: k={norm.hr_k} b={norm.hr_b}")
+    print(f"  LR 标度    : k={norm.lr_k}    HR 标度: k={norm.hr_k}")
     print(f"  patch/stride: {patch_size}/{stride}  amp={use_amp}  输出单位={unit}")
     if corrector.enabled:
         print(f"  衰减修正   : mode={corrector.mode}  F_TRAIN={corrector.f_train}  "
@@ -582,7 +581,7 @@ def main():
             sr = sr / deg['scale']                       # 还原到观测当时灵敏度的标度
         hr_t = None
         if unit == 'hic_dn_per_s':
-            sr = (sr - norm.hr_b) / norm.hr_k            # 还原到 Hi-C 原生 DN/s
+            sr = sr / norm.hr_k            # 还原到 Hi-C 原生 DN/s
         elif unit == 'dn':
             hr_t = norm.exptime(name, 'hr', None, allow_header=False)
             sr = norm.rate_to_dn(sr, hr_t)

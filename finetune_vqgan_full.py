@@ -137,9 +137,9 @@ def main():
     print(f"train={len(train_ds)}  val={len(val_ds)}  sf={sf}  "
           f"lo={train_ds.lo:.6g} hi={train_ds.hi:.6g} beta={train_ds.beta}  "
           f"lr_mix_prob={p_mix} grad_weight={hp['grad_weight']}")
-    if (val_ds.lo, val_ds.hi, val_ds.beta, val_ds.lr_k, val_ds.lr_b, val_ds.hr_k, val_ds.hr_b) != \
-       (train_ds.lo, train_ds.hi, train_ds.beta, train_ds.lr_k, train_ds.lr_b, train_ds.hr_k, train_ds.hr_b):
-        raise ValueError("data.train 与 data.val 的归一化参数（lo/hi/asinh_beta/k/b）不一致，请检查 yaml")
+    if (val_ds.lo, val_ds.hi, val_ds.beta, val_ds.lr_k, val_ds.hr_k) != \
+       (train_ds.lo, train_ds.hi, train_ds.beta, train_ds.lr_k, train_ds.hr_k):
+        raise ValueError("data.train 与 data.val 的归一化参数（lo/hi/asinh_beta/k）不一致，请检查 yaml")
 
     train_loader = DataLoader(train_ds, batch_size=int(hp["batch_size"]), shuffle=True,
                               num_workers=int(hp["num_workers"]), drop_last=True)
