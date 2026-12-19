@@ -180,5 +180,3 @@ Under `inference.degradation` in the 2024 config, `f_train` and `d_fixed` must b
 
 ## Acknowledgments and License
  We acknowledge the High-Resolution Coronal Imager (Hi-C) instrument team for making the flight data publicly available; MSFC/NASA led the mission with partners including the Smithsonian Astrophysical Observatory, the University of Central Lancashire, and the Lockheed Martin Solar and Astrophysics Laboratory.
-
-Code and data are available at <https://github.com/xhy0201/aia2hic-193pgdiffusionSR> under a CC0 1.0 License.
