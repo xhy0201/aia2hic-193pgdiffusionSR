@@ -1,85 +1,85 @@
-# PGDiffusion：AIA → Hi-C 超分辨率（×4）
+# PGDiffusion: AIA → Hi-C Super-Resolution (×4)
 
-输入 AIA 193 Å（0.6″），输出 Hi-C 分辨率（0.15″）。训练块大小为 LR 48×48、HR 192×192。
+Input: AIA 193 Å (0.6″). Output: Hi-C resolution (0.15″). Training patch sizes are 48×48 (LR) and 192×192 (HR).
 
-## 1. 环境
+## 1. Environment
 
 ```bash
 conda create -n pgdiffusion python=3.10
 conda activate pgdiffusion
 pip install -r requirements.txt
-pip install aiapy          # 仅当 inference.degradation.mode=aiapy 时需要
+pip install aiapy          # Required only when inference.degradation.mode=aiapy
 ```
 
-以下命令均在项目根目录执行。
+Execute all commands below from the project root directory.
 
-## 2. 数据与权重准备
+## 2. Data and Weights Preparation
 
 ```
 data/
 ├── train/
 │   ├── hic_192/    # Hi-C 192×192 FITS
-│   └── aia_48/     # AIA 48×48 FITS，与 HR 同名
+│   └── aia_48/     # AIA 48×48 FITS, with filenames matching HR
 └── val/
     ├── hic_192/
     └── aia_48/
 weights/
-└── autoencoder_vq_f4.pth    # VQGAN 微调起点权重
+└── autoencoder_vq_f4.pth    # Initial checkpoint for VQGAN fine-tuning
 ```
 
-起点权重可从 [ResShift Releases](https://github.com/zsyOAOA/ResShift/releases) 下载。
+The initial checkpoint can be downloaded from [ResShift Releases](https://github.com/zsyOAOA/ResShift/releases).
 
-## 3. 运行前必须填写的 TODO
+## 3. Required TODOs Before Running
 
-配置中的 `TODO` 是占位符，不替换会报错。
+The `TODO` entries in the configuration files are placeholders and will raise errors if not replaced.
 
-| 参数（yaml 路径） | 含义 | 如何确定 |
+| Parameter (YAML path) | Description | How to determine |
 | --- | --- | --- |
-| `data.train.params.lo` | 归一化下界（AIA 标度，DN/s） | 由训练数据统计 |
-| `data.train.params.hi` | 归一化上界（AIA 标度，DN/s），须大于 `lo` | 由训练数据统计 |
-| `data.train.params.hr_k` | Hi-C → AIA 标度的缩放系数，不能为 0 | 由配对数据交叉定标 |
-| `data.train.params.lr_exptime` | AIA 曝光时间 | 输入为 DN/s 填 `1`，输入为 DN 填曝光时间（秒） |
-| `data.train.params.hr_exptime` | Hi-C 曝光时间 | 输入为 DN/s 填 `1`，输入为 DN 填曝光时间（秒） |
-| `diffusion.params.scale_factor` | VQGAN 隐变量缩放因子 | 第 4.2 步的 `recommended_scale_factor` |
+| `data.train.params.lo` | Lower normalization bound (AIA scale, DN/s) | Computed from training data statistics |
+| `data.train.params.hi` | Upper normalization bound (AIA scale, DN/s); must be greater than `lo` | Computed from training data statistics |
+| `data.train.params.hr_k` | Scaling factor from Hi-C to AIA scale; cannot be 0 | Determined by cross-calibration of paired data |
+| `data.train.params.lr_exptime` | AIA exposure time | Set to `1` for DN/s inputs, or the exposure time (s) for DN inputs |
+| `data.train.params.hr_exptime` | Hi-C exposure time | Set to `1` for DN/s inputs, or the exposure time (s) for DN inputs |
+| `diffusion.params.scale_factor` | VQGAN latent scaling factor | `recommended_scale_factor` from Step 4.2 |
 
-仓库**不包含** `lo`、`hi`、`hr_k` 的统计脚本，需自行计算。
+This repository **does not** include scripts to compute `lo`, `hi`, or `hr_k`; these values must be calculated separately.
 
-各配置文件需要填写的项：
+Required fields for each configuration file:
 
-| 配置文件 | 用途 | `lo` `hi` `hr_k` | 曝光时间 | `scale_factor` |
+| Configuration file | Purpose | `lo` `hi` `hr_k` | Exposure time | `scale_factor` |
 | --- | --- | :---: | :---: | :---: |
-| `configs/sun_aia2hic_vqgan.yaml` | VQGAN 微调、标定 | 需填 | 需填 | 无此项 |
-| `configs/sun_aia2hic_phys.yaml` | 扩散训练、常规推理 | 需填 | 需填 | 需填 |
-| `configs/sun_aia2hic_phys_2024.yaml` | 2024 数据推理 | 需填 | 需填 | 需填 |
+| `configs/sun_aia2hic_vqgan.yaml` | VQGAN fine-tuning and calibration | Required | Required | N/A |
+| `configs/sun_aia2hic_phys.yaml` | Diffusion training and standard inference | Required | Required | Required |
+| `configs/sun_aia2hic_phys_2024.yaml` | 2024 data inference | Required | Required | Required |
 
-三个文件中的 `lo`、`hi`、`hr_k`、`asinh_beta`、`mean`、`std` 必须**完全一致**。曝光时间按各自实际处理的数据填写：`vqgan` 与 `phys` 配置使用同一批训练数据，应保持一致；`2024` 配置按 2024 年输入数据填写。`data.val` 通过 `${data.train.params.*}` 引用训练集参数，无需重复填写。
+The values of `lo`, `hi`, `hr_k`, `asinh_beta`, `mean`, and `std` must be **identical** across all three files. Set exposure times according to the data processed by each configuration: the `vqgan` and `phys` configs share the same training data and should match, whereas the `2024` config should match the 2024 input data. `data.val` references the training parameters via `${data.train.params.*}`, so no duplicate entries are needed.
 
-### 曝光时间怎么填
+### Setting Exposure Times
 
-代码按 `raw / t` 把输入换算为 DN/s，AIA 和 Hi-C 分别判断：
+The code converts inputs to DN/s using `raw / t`, evaluated separately for AIA and Hi-C:
 
-| FITS 像素单位 | 填写值 |
+| FITS pixel unit | Value to set |
 | --- | --- |
 | DN/s | `1` |
-| DN | 该数据的曝光时间（秒） |
+| DN | Exposure time of the data (in seconds) |
 
-同一目录内各文件曝光时间不同时，不能只填一个常数，可任选一种方式：
+If files within the same directory have varying exposure times, a single constant cannot be used. Choose one of the following options:
 
-- 提供 `exptime_csv`（列名 `name,lr_exptime,hr_exptime`），CSV 中的值优先于常数。
-- 设 `use_header_exptime: true`，并把对应的曝光时间设为 `null`，从 FITS 头 `EXPTIME` 读取。仅用于 DN 数据；推理输出为 `dn` 时，Hi-C 曝光时间不会从文件头读取。
+- Provide `exptime_csv` (columns: `name,lr_exptime,hr_exptime`). Values in the CSV take precedence over constants.
+- Set `use_header_exptime: true` and set the corresponding exposure time to `null` to read from the FITS header keyword `EXPTIME`. This applies only to DN data; when the inference output unit is `dn`, the Hi-C exposure time is not read from the header.
 
-归一化公式（`t` 为曝光时间）：
+Normalization formula (`t` denotes exposure time):
 
 ```
-x = k · (raw / t)                # AIA 固定 k=1；Hi-C 用 hr_k
+x = k · (raw / t)                # Fixed k=1 for AIA; hr_k for Hi-C
 s = (x - lo) / (hi - lo)
 y = asinh(s / β) / asinh(1 / β)  # β = asinh_beta
-网络输入 = (y - mean) / std
+network_input = (y - mean) / std
 ```
 
-## 4. 运行步骤
+## 4. Workflow
 
-### 4.1 微调 VQGAN
+### 4.1 Fine-tune VQGAN
 
 ```bash
 python finetune_vqgan_full.py \
@@ -87,10 +87,10 @@ python finetune_vqgan_full.py \
     --out_dir vqgan_phys_out
 ```
 
-输出 `vqgan_phys_out/vqgan_full_best.pth` 和重建对比图 `recon_compare.png`。
-可选参数：`--init_ckpt`、`--device`、`--seed`。
+This outputs `vqgan_phys_out/vqgan_full_best.pth` and a reconstruction comparison plot `recon_compare.png`.
+Optional arguments: `--init_ckpt`, `--device`, `--seed`.
 
-### 4.2 标定 scale_factor
+### 4.2 Calibrate `scale_factor`
 
 ```bash
 python calibrate_scale_factor_vqgan.py \
@@ -99,12 +99,11 @@ python calibrate_scale_factor_vqgan.py \
     --outdir scale_factor_calib_phys
 ```
 
-默认使用验证集。将 `scale_factor_calib_phys/scale_factor_calibration.json` 中的
-`recommended_scale_factor` 填入两个 `phys` 配置。
+The validation set is used by default. Copy `recommended_scale_factor` from `scale_factor_calib_phys/scale_factor_calibration.json` into both `phys` configuration files.
 
-### 4.3 训练扩散模型
+### 4.3 Train the Diffusion Model
 
-单卡：
+Single GPU:
 
 ```bash
 CUDA_VISIBLE_DEVICES=0 python main.py \
@@ -112,7 +111,7 @@ CUDA_VISIBLE_DEVICES=0 python main.py \
     --save_dir experiments/sun_aia2hic_phys
 ```
 
-多卡（示例为 4 卡）：
+Multi-GPU (example with 4 GPUs):
 
 ```bash
 CUDA_VISIBLE_DEVICES=0,1,2,3 torchrun --standalone --nproc_per_node=4 main.py \
@@ -120,70 +119,68 @@ CUDA_VISIBLE_DEVICES=0,1,2,3 torchrun --standalone --nproc_per_node=4 main.py \
     --save_dir experiments/sun_aia2hic_phys
 ```
 
-机器上有多张卡时，直接用 `python main.py` 会因缺少 `LOCAL_RANK` 报错，请指定单卡或使用 `torchrun`。
+On multi-GPU machines, running `python main.py` directly will fail with a missing `LOCAL_RANK` error. Please specify a single GPU or use `torchrun`.
 
-结果保存在 `experiments/sun_aia2hic_phys/<启动时间>/`，其中 `ckpts/` 为模型权重，`ema_ckpts/` 为 EMA 权重。
+Outputs are saved under `experiments/sun_aia2hic_phys/<timestamp>/`, where `ckpts/` stores model checkpoints and `ema_ckpts/` stores EMA checkpoints.
 
-断点续训时，`--resume` 后须给出 `ckpts/` 中的 `.pth` 路径：
+To resume training, pass the path to a `.pth` file in `ckpts/` via `--resume`:
 
 ```bash
 CUDA_VISIBLE_DEVICES=0 python main.py \
     --cfg_path configs/sun_aia2hic_phys.yaml \
-    --resume experiments/sun_aia2hic_phys/<启动时间>/ckpts/model_5000.pth
+    --resume experiments/sun_aia2hic_phys/<timestamp>/ckpts/model_5000.pth
 ```
 
-### 4.4 常规推理
+### 4.4 Standard Inference
 
 ```bash
 python inference_switchfitsp.py \
-    -i <AIA FITS 文件或文件夹> \
+    -i <AIA FITS file or directory> \
     -o results \
     --cfg_path configs/sun_aia2hic_phys.yaml \
-    --ckpt_path experiments/sun_aia2hic_phys/<启动时间>/ema_ckpts/ema_model_60000.pth
+    --ckpt_path experiments/sun_aia2hic_phys/<timestamp>/ema_ckpts/ema_model_60000.pth
 ```
 
-### 4.5 2024 数据推理（含灵敏度衰减修正）
+### 4.5 2024 Data Inference (with Sensitivity Degradation Correction)
 
 ```bash
 python inference_switchfitsp_2024.py \
-    -i <2024 年 AIA FITS 文件或文件夹> \
+    -i <2024 AIA FITS file or directory> \
     -o results_2024 \
     --cfg_path configs/sun_aia2hic_phys_2024.yaml \
-    --ckpt_path experiments/sun_aia2hic_phys/<启动时间>/ema_ckpts/ema_model_60000.pth
+    --ckpt_path experiments/sun_aia2hic_phys/<timestamp>/ema_ckpts/ema_model_60000.pth
 ```
 
-必须显式指定 `--cfg_path`，因为该脚本默认读取的是不含衰减参数的 `sun_aia2hic_phys.yaml`。
+`--cfg_path` must be specified explicitly because this script defaults to `sun_aia2hic_phys.yaml`, which does not contain degradation parameters.
 
-两个推理脚本都可用 `--vqgan_ckpt` 覆盖配置中的 VQGAN 权重。
+Both inference scripts support `--vqgan_ckpt` to override the VQGAN checkpoint path in the configuration file.
 
-## 5. 其他需要按实际情况检查的参数
+## 5. Other Parameters to Verify
 
-这些参数已有默认值，但与数据或硬件有关。
+These parameters have default values, but depend on your specific data or hardware.
 
-| 参数 | 默认值 | 说明 |
+| Parameter | Default | Notes |
 | --- | --- | --- |
-| `hr_dir` / `lr_dir` | `data/...` | 示例路径，改为实际数据目录 |
-| `vqgan_finetune.init_ckpt` | `weights/autoencoder_vq_f4.pth` | 微调起点权重 |
-| `autoencoder.ckpt_path` | `vqgan_phys_out/vqgan_full_best.pth` | 更改 `--out_dir` 后需同步修改 |
-| `train.batch` | `[32, 4]` | 训练总 batch、验证 batch |
-| `train.microbatch` | 16 | 单卡单次前向的样本数，显存不足时调小 |
-| `inference.batch_size` | 128 | 显存不足时调小 |
-| `inference.stride` | 8 | 滑窗步长，越小越平滑但越慢 |
-| `inference.out_unit` | 见配置 | `dn_per_s`（AIA 标度）、`hic_dn_per_s`（Hi-C 原生 DN/s）或 `dn` |
+| `hr_dir` / `lr_dir` | `data/...` | Example paths; replace with your actual data directories |
+| `vqgan_finetune.init_ckpt` | `weights/autoencoder_vq_f4.pth` | Initial checkpoint for fine-tuning |
+| `autoencoder.ckpt_path` | `vqgan_phys_out/vqgan_full_best.pth` | Update if `--out_dir` is changed |
+| `train.batch` | `[32, 4]` | Total training batch size and validation batch size |
+| `train.microbatch` | 16 | Samples per forward pass per GPU; reduce if out of memory |
+| `inference.batch_size` | 128 | Reduce if out of memory |
+| `inference.stride` | 8 | Sliding-window stride; smaller values are smoother but slower |
+| `inference.out_unit` | See config | `dn_per_s` (AIA scale), `hic_dn_per_s` (native Hi-C DN/s), or `dn` |
 
-2024 配置的 `inference.degradation` 中，`f_train` 和 `d_fixed` 需自行填写：
+Under `inference.degradation` in the 2024 config, `f_train` and `d_fixed` must be filled in manually:
 
-| 参数 | 配置值 | 说明 |
+| Parameter | Config value | Notes |
 | --- | --- | --- |
-| `f_train` | `TODO` | 训练期 D(t) 中位数；启用修正时必填 |
-| `mode` | `fixed` | `fixed`、`aiapy` 或 `csv` |
-| `d_fixed` | `TODO` | 目标帧的 D(t)；仅 `fixed` 模式需要 |
-| `d_csv` | `null` | `csv` 模式的逐文件表，列名为 `name,d` |
-| `restore_on_output` | `true` | 输出还原到观测当时的灵敏度 |
+| `f_train` | `TODO` | Median D(t) over the training period; required when correction is enabled |
+| `mode` | `fixed` | `fixed`, `aiapy`, or `csv` |
+| `d_fixed` | `TODO` | Target frame D(t); required only in `fixed` mode |
+| `d_csv` | `null` | Per-file table for `csv` mode, with columns `name,d` |
+| `restore_on_output` | `true` | Restores outputs to the sensitivity at the time of observation |
 
-## 致谢与许可
+## Acknowledgments and License
 
-本项目基于 [ResShift](https://github.com/zsyOAOA/ResShift)（Yue et al., NeurIPS 2023）修改，
-遵循 S-Lab License 1.0（仅限非商业用途），见 [LICENSE](LICENSE)。
-部分代码来自 [improved-diffusion](https://github.com/openai/improved-diffusion)、
-[latent-diffusion](https://github.com/CompVis/latent-diffusion) 和 [BasicSR](https://github.com/XPixelGroup/BasicSR)。
+This project is modified from [ResShift](https://github.com/zsyOAOA/ResShift) (Yue et al., NeurIPS 2023) and is distributed under the S-Lab License 1.0 (non-commercial use only); see [LICENSE](LICENSE).
+Portions of the code are derived from [improved-diffusion](https://github.com/openai/improved-diffusion), [latent-diffusion](https://github.com/CompVis/latent-diffusion), and [BasicSR](https://github.com/XPixelGroup/BasicSR).
