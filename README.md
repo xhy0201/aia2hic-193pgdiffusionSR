@@ -179,7 +179,6 @@ Under `inference.degradation` in the 2024 config, `f_train` and `d_fixed` must b
 | `restore_on_output` | `true` | Restores outputs to the sensitivity at the time of observation |
 
 ## Acknowledgments and License
-
-This study is supported by the National Natural Science Foundation of China (NSFC) under grant Nos. 12673123 and 12163004, and the Yunnan Fundamental Research Projects under grant No. 202501AT070299. The SDO/AIA data are courtesy of NASA/SDO and the AIA science team. We acknowledge the High-Resolution Coronal Imager (Hi-C) instrument team for making the flight data publicly available; MSFC/NASA led the mission with partners including the Smithsonian Astrophysical Observatory, the University of Central Lancashire, and the Lockheed Martin Solar and Astrophysics Laboratory.
+ We acknowledge the High-Resolution Coronal Imager (Hi-C) instrument team for making the flight data publicly available; MSFC/NASA led the mission with partners including the Smithsonian Astrophysical Observatory, the University of Central Lancashire, and the Lockheed Martin Solar and Astrophysics Laboratory.
 
 Code and data are available at <https://github.com/xhy0201/aia2hic-193pgdiffusionSR> under a CC0 1.0 License.
