@@ -27,8 +27,6 @@ weights/
 └── autoencoder_vq_f4.pth    # Initial checkpoint for VQGAN fine-tuning
 ```
 
-The initial checkpoint can be downloaded from [ResShift Releases](https://github.com/zsyOAOA/ResShift/releases).
-
 ## 3. Required TODOs Before Running
 
 The `TODO` entries in the configuration files are placeholders and will raise errors if not replaced.
@@ -182,5 +180,6 @@ Under `inference.degradation` in the 2024 config, `f_train` and `d_fixed` must b
 
 ## Acknowledgments and License
 
-This project is modified from [ResShift](https://github.com/zsyOAOA/ResShift) (Yue et al., NeurIPS 2023) and is distributed under the S-Lab License 1.0 (non-commercial use only); see [LICENSE](LICENSE).
-Portions of the code are derived from [improved-diffusion](https://github.com/openai/improved-diffusion), [latent-diffusion](https://github.com/CompVis/latent-diffusion), and [BasicSR](https://github.com/XPixelGroup/BasicSR).
+This study is supported by the National Natural Science Foundation of China (NSFC) under grant Nos. 12673123 and 12163004, and the Yunnan Fundamental Research Projects under grant No. 202501AT070299. The SDO/AIA data are courtesy of NASA/SDO and the AIA science team. We acknowledge the High-Resolution Coronal Imager (Hi-C) instrument team for making the flight data publicly available; MSFC/NASA led the mission with partners including the Smithsonian Astrophysical Observatory, the University of Central Lancashire, and the Lockheed Martin Solar and Astrophysics Laboratory.
+
+Code and data are available at <https://github.com/xhy0201/aia2hic-193pgdiffusionSR> under a CC0 1.0 License.
