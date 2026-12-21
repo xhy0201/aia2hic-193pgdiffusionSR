@@ -177,6 +177,3 @@ Under `inference.degradation` in the 2024 config, `f_train` and `d_fixed` must b
 | `d_fixed` | `TODO` | Target frame D(t); required only in `fixed` mode |
 | `d_csv` | `null` | Per-file table for `csv` mode, with columns `name,d` |
 | `restore_on_output` | `true` | Restores outputs to the sensitivity at the time of observation |
-
-## Acknowledgments and License
- We acknowledge the High-Resolution Coronal Imager (Hi-C) instrument team for making the flight data publicly available; MSFC/NASA led the mission with partners including the Smithsonian Astrophysical Observatory, the University of Central Lancashire, and the Lockheed Martin Solar and Astrophysics Laboratory.
